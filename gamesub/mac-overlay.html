@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;color:white;font:600 2.25vh/1.32 -apple-system,"PingFang SC",sans-serif;text-shadow:0 1px 3px black}
+#dialog{position:absolute;bottom:6%;width:76%;left:12%;text-align:center;white-space:pre-line}#dialog b,#dialog small{background:#101218d9;padding:.06em .42em;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+small{font-size:.75em;color:#e0e1e6}aside{background:#0b0e16dc;border-left:.18em solid #a9b6d4;border-radius:.18em;padding:.5em .75em;max-width:29%;white-space:pre-line}#song{position:absolute;right:3%;top:12%}#police{position:absolute;left:3%;top:12%}
+h2{font-size:.9em;margin:0 0 .3em;color:#cbd6e9}.muted{font-size:.8em;color:#b3b7c0}.current{margin:.22em 0}body.zh small{display:none}[hidden]{display:none!important}
+</style><div id="dialog"></div><aside id="song" hidden></aside><aside id="police" hidden></aside>
+<script>
+const d=document.querySelector('#dialog'),m=document.querySelector('#song'),p=document.querySelector('#police');
+if(new URLSearchParams(location.search).get('lang')==='zh')document.body.classList.add('zh');
+function node(tag,text,cls){const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;return n}
+function line(parent,zh,en){if(!zh&&!en)return;const row=node('div','');row.append(node('b',zh||en));if(zh&&en&&zh!==en){row.append(node('br',''),node('small',en))}parent.append(row)}
+let prev='';
+function draw(s){const data=JSON.stringify([s.channels,s.translated_text,s.source_text,s.song,s.police]);if(data===prev)return;prev=data;
+ d.replaceChildren();m.replaceChildren();p.replaceChildren();m.hidden=true;p.hidden=true;
+ if(s.channels?.length){for(const c of s.channels){if(c.channel==='music'&&s.song)continue;line(d,c.translated_text,c.source_text)}}else{line(d,s.translated_text,s.source_text)}
+ if(s.song){const v=s.song;m.hidden=false;m.append(node('h2',[v.title,v.artist].filter(Boolean).join(' · ')));
+ for(const c of v.cues||[]){const row=node('div','',c.index===v.current_index?'current':'muted');line(row,c.translation,c.original);m.append(row)}}
+ if(s.police){const v=s.police;const facts=[v.displayLocation?.place||v.location?.place,v.mobility?.description,v.appearance?.description].filter(Boolean);
+ if(facts.length){p.hidden=false;p.append(node('h2','警方通报'),node('div',facts.join('\n')))}}
+}
+async function poll(){try{const r=await fetch('/state',{cache:'no-store',signal:AbortSignal.timeout(850)});draw(await r.json())}catch{draw({})}setTimeout(poll,85)}poll()
+</script></html>
