@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
@@ -116,7 +117,7 @@ func problem(_ text: String) -> NSError {
 
 final class Model: ObservableObject {
     @Published var options: [(String,String)] = []
-    @Published var selection = ""
+    @Published var selection = "" { didSet { if !selection.isEmpty { UserDefaults.standard.set(selection, forKey:"audioDevice") } } }
     @Published var status = "选择采集卡的音频输入，或选 OBS 监听声音。"
     @Published var level = ""
     @Published var caption = ""
@@ -135,7 +136,11 @@ final class Model: ObservableObject {
         options = AVCaptureDevice.devices(for: .audio).map { ($0.uniqueID, $0.localizedName) }
         options.append(("obs","OBS 监听声音"))
         if !options.contains(where: {$0.0 == selection}) {
-            selection = options.first(where: {$0.1.range(of:"capture|hdmi|usb",options:.regularExpression.union(.caseInsensitive)) != nil})?.0 ?? "obs"
+            if let saved = UserDefaults.standard.string(forKey:"audioDevice"), options.contains(where: { $0.0 == saved }) {
+                selection = saved
+                return
+            }
+            selection = options.first(where: {$0.1.range(of:"hagibis|capture|hdmi|usb",options:.regularExpression.union(.caseInsensitive)) != nil})?.0 ?? "obs"
         }
     }
     func stop() {
@@ -214,36 +219,134 @@ final class Model: ObservableObject {
         }
     }
 }
+private struct HUDLayout: Codable {
+    struct Position: Codable {
+        let x, y, scale: Double
+        let width: Double?
+    }
+    let version: Int
+    let modules: [String: Position]
+    var isValid: Bool {
+        let keys: Set<String> = ["dialogue","npc","lyrics","policeRadio","policeStatus"]
+        return version == 1 && Set(modules.keys) == keys && modules.values.allSatisfy {
+            (0...1).contains($0.x) && (0...1).contains($0.y) &&
+            (0.5...2).contains($0.scale) && (0.5...1.5).contains($0.width ?? 1)
+        }
+    }
+}
+private struct LayoutEditor: NSViewRepresentable {
+    let page = Bundle.main.resourceURL!.appendingPathComponent("gamesub/hud/hud-layout-editor.html")
+    final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
+        let page: URL
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/GameSubMac/hud-layout.json")
+        init(page: URL) { self.page = page }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                                   replyHandler: @escaping (Any?, String?) -> Void) {
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.standardizedFileURL == page.standardizedFileURL
+            else { replyHandler(nil, "无效页面"); return }
+            do {
+                if message.body as? String == "read" {
+                    if !FileManager.default.fileExists(atPath:file.path) { replyHandler(NSNull(),nil); return }
+                    replyHandler(try JSONSerialization.jsonObject(with: Data(contentsOf:file)),nil)
+                } else {
+                    let data = try JSONSerialization.data(withJSONObject:message.body)
+                    guard data.count <= 16384, try JSONDecoder().decode(HUDLayout.self,from:data).isValid
+                    else { throw problem("布局参数无效") }
+                    try FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+                    try data.write(to:file,options:.atomic)
+                    replyHandler(true,nil)
+                }
+            } catch { replyHandler(nil,error.localizedDescription) }
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy)->Void) {
+            decisionHandler(action.request.url?.standardizedFileURL == page.standardizedFileURL ? .allow : .cancel)
+        }
+        func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                     initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = false
+            guard let window = webView.window else { completionHandler(nil); return }
+            panel.beginSheetModal(for:window) { result in completionHandler(result == .OK ? panel.urls : nil) }
+        }
+    }
+    func makeCoordinator() -> Bridge { Bridge(page:page) }
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld:.page, name:"layout")
+        let view = WKWebView(frame:.zero,configuration:config)
+        view.navigationDelegate = context.coordinator
+        view.uiDelegate = context.coordinator
+        view.loadFileURL(page, allowingReadAccessTo:page.deletingLastPathComponent())
+        return view
+    }
+    func updateNSView(_ view: WKWebView, context: Context) {}
+}
+
+private struct ControlPanel: View {
+    @ObservedObject var model: Model
+    @Environment(\.openWindow) var openWindow
+    @State private var copied = false
+    private let address = "http://127.0.0.1:8765/?lang=zh"
+    var body: some View {
+        VStack(alignment:.leading, spacing:20) {
+            HStack(spacing:14) {
+                Image(nsImage:NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath)).resizable().frame(width:58,height:58)
+                VStack(alignment:.leading) {
+                    Text("GTA VI 中文字幕").font(.largeTitle.bold())
+                    Text("PS5  ·  macOS  /  OBS").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("字幕布局…"){openWindow(id:"layout")}
+            }
+            GroupBox {
+                VStack(alignment:.leading,spacing:12) {
+                    HStack {
+                        Picker("音频来源", selection:$model.selection) {
+                            ForEach(model.options,id:\.0){Text($0.1).tag($0.0)}
+                        }.disabled(model.active)
+                        Button("刷新"){model.refresh()}.disabled(model.active)
+                    }
+                    if model.selection == "obs" {
+                        Text("在 OBS 高级音频属性中，为采集卡开启音频监听。").font(.callout).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button(model.active ? "停止识别" : "启动字幕"){
+                            if model.active { model.stop() } else { model.start() }
+                        }.keyboardShortcut(.defaultAction)
+                        Text(model.level).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Text(model.status).font(.callout).textSelection(.enabled)
+                }.padding(9)
+            } label: { Label("游戏声音",systemImage:"waveform") }
+            GroupBox {
+                VStack(alignment:.leading,spacing:10) {
+                    HStack {
+                        Text(address).font(.body.monospaced()).textSelection(.enabled)
+                        Spacer()
+                        Button(copied ? "已复制" : "复制地址"){
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(address,forType:.string)
+                            copied = true
+                        }
+                    }
+                    Text("在 OBS 中，把字幕浏览器源放在游戏画面上方。").font(.callout).foregroundStyle(.secondary)
+                }.padding(9)
+            } label: { Label("OBS 字幕输出",systemImage:"rectangle.on.rectangle") }
+            if !model.caption.isEmpty {
+                Text(model.caption).lineLimit(5).textSelection(.enabled)
+            }
+        }.padding(24).frame(minWidth:580,minHeight:340)
+    }
+}
 @main struct GameSubApp: App {
     @StateObject private var model = Model()
     var body: some Scene {
-        Window("GTA 6 · 游戏字幕", id:"main") {
-            VStack(alignment:.leading, spacing:16) {
-                Text("GTA 6 游戏字幕").font(.title.bold())
-                HStack {
-                    Picker("音频来源", selection:$model.selection) {
-                        ForEach(model.options,id:\.0) { Text($0.1).tag($0.0) }
-                    }.disabled(model.active)
-                    Button("刷新"){model.refresh()}.disabled(model.active)
-                }
-                if model.selection == "obs" {
-                    Text("OBS 的「高级音频属性」中需为采集卡开启音频监听。也可直接选择采集卡的 USB 音频。").font(.callout)
-                }
-                HStack {
-                    Button(model.active ? "停止" : "启动字幕"){if model.active {model.stop()} else {model.start()}}.keyboardShortcut(.defaultAction)
-                    Text(model.level).foregroundStyle(.secondary)
-                }
-                Text(model.status).font(.callout).textSelection(.enabled)
-                Divider()
-                Text("OBS 浏览器源").font(.headline)
-                HStack {
-                    Text("http://127.0.0.1:8765/").textSelection(.enabled)
-                    Button("复制地址"){NSPasteboard.general.clearContents(); NSPasteboard.general.setString("http://127.0.0.1:8765/",forType:.string)}
-                }
-                Text("将浏览器源放在采集卡画面上方，宽高设为 OBS 画布尺寸。").font(.callout)
-                if !model.caption.isEmpty { Divider(); Text(model.caption).textSelection(.enabled) }
-            }.padding(24).frame(minWidth:530,minHeight:300)
-            .onDisappear {model.stop()}
+        Window("GTA VI · 中文字幕",id:"main") {
+            ControlPanel(model:model).onDisappear { model.stop() }
         }.windowResizability(.contentSize)
+        Window("GTA VI · 字幕布局",id:"layout") {
+            LayoutEditor().frame(minWidth:700,minHeight:500)
+        }.defaultSize(width:1080,height:680)
     }
 }

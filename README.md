@@ -2,7 +2,9 @@
 
 在 Mac 上玩采集卡接入的 GTA6 时，把电台播报、歌词、路人对白和警用无线电的中文字幕叠加到 OBS 游戏画面。助手在本机持续比对音频指纹，找到已收录的片段后，按播放进度显示已有译文。未收录的对白不会生成字幕。
 
-**实测环境**为 Apple M4、PS5、Hagibis 采集卡和 OBS。四个字幕库均已加载，已在 OBS 预览中看到歌曲《Gold Dust Woman》的中文歌词。电台、路人和警频支持取决于上游字幕库的收录范围。
+**1.2 版**默认将电台和播客对白放在画面高度的 85% 处，歌词在右侧高亮当前句。升级会保留已保存的个人布局。如需采用新位置，可在「字幕布局…」中单独把对白的 Y 调为 85%，然后应用到 OBS。
+
+**实测环境**为 Apple M4、PS5、Hagibis 采集卡和 OBS。四个字幕库均已加载，已在 OBS 合成画面中验证《Dancing On The Ceiling》的曲名、歌手与中文歌词。电台、路人和警频支持取决于上游字幕库的收录范围。
 
 ## 在 Mac 上构建
 
@@ -25,9 +27,13 @@ open "build/GTA6字幕.app"
 
 若采集卡没有独立音频输入，在 OBS 高级音频属性中将采集卡设为「监听并输出」，在助手中选「OBS 监听声音」并授予系统音频采集权限。助手的输入电平可以用来检查声音是否到达。
 
+在 Mac 主窗口点「字幕布局…」可以分别拖动电台对白、路人字幕、歌词、警频和警情卡，调整大小及对白换行宽度。点「应用到 OBS」后，浏览器源会读取新的布局。再次打开编辑器会恢复上次保存的位置。编辑器使用 Veyra LocalizationPlus v2.1 的布局工具和示例图。中文 OBS 浏览器源在本机通过 Qt Quick 加载同一版 Hud.qml，将透明字幕叠在游戏画面上。歌曲、警情卡和对白按实际识别结果出现。红米等外接屏选择 Mac 的视频输入并显示 OBS 的全屏投影时，也能看到这层字幕。
+
 OBS 也可使用「文本 (FreeType 2)」来源，启用「从文件读取」，指向 `~/Library/Application Support/GameSubMac/实时字幕.txt`。匹配结束后当前字幕会清空。
 
 ## 源码与致谢
+
+新版 HUD 使用 Veyra 的 Qt Quick 组件。随附的思源黑体和 Roboto Condensed 字体及其 OFL 许可见 [fonts](gamesub/hud/qml/fonts/)。应用图标采用 Rockstar Games 的 GTA VI 标志，[图标来源](https://commons.wikimedia.org/wiki/File:Grand_Theft_Auto_VI_logo_(with_gradient).svg)。
 
 - `Mac.swift` 提供 SwiftUI 界面、采集卡和 OBS 监听音频采集。
 - `host.py` 下载并校验数据库，启动 GameSub 识别进程。

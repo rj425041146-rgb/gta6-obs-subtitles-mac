@@ -16,6 +16,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/GTA6字幕.app"
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res"
+cp assets/GameSub.icns "$res/"
 cp Info.plist "$app/Contents/"
 cp host.py "$res/"
 cp -R gamesub "$res/"
